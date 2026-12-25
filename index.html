@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Náš košík</title>
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f4f6f3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121613" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-title" content="Náš košík">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<main id="login" class="login" hidden>
+  <img src="icons/icon-192.png" alt="" width="88" height="88">
+  <h1>Náš košík</h1>
+  <p id="login-text">Zadej společný tajný kód. Telefon si ho zapamatuje.</p>
+  <form id="login-form">
+    <label for="code">Tajný kód</label>
+    <input id="code" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="xxxx-xxxx-xxxx-xxxx" required>
+    <p id="login-error" class="error" role="alert"></p>
+    <button class="primary" type="submit">Otevřít seznam</button>
+  </form>
+</main>
+
+<div id="app" hidden>
+  <header>
+    <div class="bar">
+      <h1>Náš košík</h1>
+      <button id="open-settings" class="icon" type="button" aria-label="Nastavení">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+    </div>
+    <div id="filters" class="chips" role="group" aria-label="Filtr obchodů"></div>
+    <p id="offline" class="offline" role="status" hidden>Bez připojení. Seznam nemusí být aktuální a změny se neuloží.</p>
+  </header>
+  <main id="list" class="list"></main>
+  <footer>
+    <div id="total" class="total"></div>
+    <button id="add" class="primary" type="button">+ Přidat</button>
+  </footer>
+</div>
+
+<dialog id="item-dialog" aria-labelledby="item-title">
+  <form id="item-form" novalidate>
+    <div class="bar">
+      <h2 id="item-title">Přidat položku</h2>
+      <button class="icon" type="button" data-close aria-label="Zavřít">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <label for="f-name">Co koupit</label>
+    <input id="f-name" maxlength="120" autocomplete="off" autocapitalize="sentences" enterkeyhint="next">
+    <div class="row">
+      <div>
+        <label for="f-qty">Množství</label>
+        <input id="f-qty" inputmode="decimal" autocomplete="off" maxlength="9">
+      </div>
+      <div>
+        <label for="f-unit">Jednotka</label>
+        <select id="f-unit">
+          <option value="ks">ks</option>
+          <option value="bal">balení</option>
+          <option value="kg">kg</option>
+          <option value="g">g</option>
+          <option value="l">l</option>
+        </select>
+      </div>
+      <div>
+        <label for="f-price" id="f-price-label">Kč za 1 ks</label>
+        <input id="f-price" inputmode="decimal" autocomplete="off" maxlength="10" placeholder="nepovinné">
+      </div>
+    </div>
+    <span class="label" id="f-store-label">Obchod</span>
+    <div id="f-stores" class="chips wrap" role="group" aria-labelledby="f-store-label"></div>
+    <label for="f-note">Poznámka</label>
+    <input id="f-note" maxlength="300" autocomplete="off" placeholder="např. značka nebo jen ve slevě">
+    <p id="item-status" class="status" role="status"></p>
+    <div class="actions">
+      <button id="f-delete" class="danger" type="button">Smazat</button>
+      <button id="f-save" class="primary" type="submit">Přidat</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="settings-dialog" aria-labelledby="settings-title">
+  <div class="bar">
+    <h2 id="settings-title">Nastavení</h2>
+    <button class="icon" type="button" data-close aria-label="Zavřít">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <h3>Obchody</h3>
+  <ul id="stores" class="stores"></ul>
+  <form id="store-form" class="inline">
+    <input id="store-name" maxlength="40" autocomplete="off" aria-label="Název nového obchodu" placeholder="Nový obchod">
+    <button type="submit">Přidat obchod</button>
+  </form>
+  <p id="settings-status" class="status" role="status"></p>
+  <h3>Tajný kód</h3>
+  <p class="muted">Kdo zná kód, může seznam číst i měnit.</p>
+  <p><code id="show-code"></code></p>
+  <button id="logout" class="danger" type="button">Odhlásit tento telefon</button>
+</dialog>
+
+<div id="toast" class="toast" role="alert" hidden></div>
+
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
