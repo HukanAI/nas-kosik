@@ -13,7 +13,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
 
@@ -79,6 +79,10 @@
     </div>
     <span class="label" id="f-store-label">Obchod</span>
     <div id="f-stores" class="chips wrap" role="group" aria-labelledby="f-store-label"></div>
+    <div id="category-field">
+      <label for="f-category">Skupina zboží</label>
+      <select id="f-category"></select>
+    </div>
     <label for="f-note">Poznámka</label>
     <input id="f-note" maxlength="300" autocomplete="off" placeholder="např. značka nebo jen ve slevě">
     <p id="item-status" class="status" role="status"></p>
@@ -111,7 +115,8 @@
 
 <div id="toast" class="toast" role="alert" hidden></div>
 
-<script src="config.js"></script>
-<script src="app.js"></script>
+<script src="config.js?v=2"></script>
+<script src="categories.js?v=2"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>

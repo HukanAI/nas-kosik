@@ -51,6 +51,9 @@ header .chips { margin-inline: auto; }
 .group-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 18px 4px 8px; }
 .group-head h2 { font-size: 1.05rem; }
 .group-head span { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cards ul { list-style: none; }
+.category { margin: 0; padding: 8px 14px; font-size: .85rem; font-weight: 650; color: var(--accent); background: var(--soft); }
+.cards ul + .category { border-top: 1px solid var(--line); }
 .cards { list-style: none; background: var(--card); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
 .cards li { display: flex; align-items: stretch; }
 .cards li + li { border-top: 1px solid var(--line); }

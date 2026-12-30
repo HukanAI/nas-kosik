@@ -26,6 +26,9 @@ create table if not exists public.items (
   created_at timestamptz not null default now()
 );
 
+-- Ručně opravené skupiny zboží: název bez diakritiky -> skupina.
+alter table public.lists add column if not exists categories jsonb not null default '{}'::jsonb;
+
 create index if not exists items_list_idx on public.items (list_id, created_at);
 
 alter table public.lists enable row level security;
@@ -51,6 +54,7 @@ declare v_list uuid := public.kosik_list_id(p_code);
 begin
   return json_build_object(
     'stores', (select stores from public.lists where id = v_list),
+    'categories', (select categories from public.lists where id = v_list),
     'items', coalesce((
       select json_agg(json_build_object(
         'id', i.id, 'name', i.name, 'qty', i.qty, 'unit', i.unit, 'price', i.price,
@@ -120,6 +124,21 @@ begin
   update public.lists set stores = array_remove(stores, p_store) where id = v_list;
 end $$;
 
+-- Zapamatuje skupinu pro zboží daného názvu; prázdná skupina vrátí automatiku.
+create or replace function public.kosik_set_category(p_code text, p_name text, p_category text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare v_list uuid := public.kosik_list_id(p_code);
+begin
+  if coalesce(p_name, '') = '' or char_length(p_name) > 240 or char_length(p_category) > 20 then
+    raise exception 'bad_category';
+  end if;
+  update public.lists set categories = case
+    when coalesce(p_category, '') = '' then categories - p_name
+    else categories || jsonb_build_object(p_name, p_category)
+  end
+  where id = v_list;
+end $$;
+
 revoke all on function public.kosik_list_id(text) from public, anon, authenticated;
 
 revoke all on function
@@ -129,7 +148,8 @@ revoke all on function
   public.kosik_delete_item(text, uuid),
   public.kosik_clear_done(text, uuid[]),
   public.kosik_add_store(text, text),
-  public.kosik_remove_store(text, text)
+  public.kosik_remove_store(text, text),
+  public.kosik_set_category(text, text, text)
 from public;
 
 grant execute on function
@@ -139,7 +159,8 @@ grant execute on function
   public.kosik_delete_item(text, uuid),
   public.kosik_clear_done(text, uuid[]),
   public.kosik_add_store(text, text),
-  public.kosik_remove_store(text, text)
+  public.kosik_remove_store(text, text),
+  public.kosik_set_category(text, text, text)
 to anon, authenticated;
 
 -- Při prvním spuštění založí seznam s náhodným kódem.

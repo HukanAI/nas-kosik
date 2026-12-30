@@ -1,6 +1,7 @@
 'use strict';
 
 const CONFIG = window.KOSIK_CONFIG || {};
+const { CATEGORIES, categorize, normalize } = window.KosikCategories;
 const POLL_MS = 4000;
 const CODE_KEY = 'kosik-kod';
 const FILTER_KEY = 'kosik-filtr';
@@ -22,6 +23,7 @@ let pending = 0;   // rozpracované zápisy
 let version = 0;   // zvýší se každým zápisem, aby starší načtení nepřepsalo novější stav
 let editingId = null;
 let formStore = '';
+let categoryTouched = false; // skupinu ve formuláři vybral člověk
 let toastTimer;
 
 // ---------- komunikace ----------
@@ -144,6 +146,12 @@ function allStores() {
   return result;
 }
 
+// Ruční oprava má přednost před automatikou.
+function categoryOf(name) {
+  const learned = state.categories?.[normalize(name)];
+  return CATEGORIES.some(([id]) => id === learned) ? learned : categorize(name);
+}
+
 // ---------- vykreslení ----------
 
 function render() {
@@ -166,7 +174,7 @@ function render() {
   for (const store of [...stores, '']) {
     const items = open.filter((i) => i.store === store);
     if (!items.length) continue;
-    list.append(groupHead(store || ANYWHERE, sum(items) ? money(sum(items)) : ''), cards(items));
+    list.append(groupHead(store || ANYWHERE, sum(items) ? money(sum(items)) : ''), groupedCards(items));
   }
 
   if (done.length) {
@@ -183,8 +191,25 @@ function groupHead(title, right) {
   return el('div', { className: 'group-head' }, el('h2', { textContent: title }), el('span', { textContent: right }));
 }
 
-function cards(items, showStore = false) {
-  return el('ul', { className: 'cards' }, ...items.map((i) => {
+// Položky jednoho obchodu rozdělené do skupin zboží.
+function groupedCards(items) {
+  const byCategory = new Map();
+  for (const i of items) {
+    const id = categoryOf(i.name);
+    byCategory.set(id, [...(byCategory.get(id) || []), i]);
+  }
+  return el('div', { className: 'cards' }, ...CATEGORIES.filter(([id]) => byCategory.has(id)).flatMap(([id, title]) => [
+    el('h3', { className: 'category', textContent: title }),
+    el('ul', {}, ...rows(byCategory.get(id))),
+  ]));
+}
+
+function cards(items, showStore) {
+  return el('ul', { className: 'cards' }, ...rows(items, showStore));
+}
+
+function rows(items, showStore = false) {
+  return items.map((i) => {
     const unit = i.unit === 'g' ? 'kg' : UNIT_LABEL[i.unit];
     const meta = [
       `${number(i.qty)} ${UNIT_LABEL[i.unit]}`,
@@ -203,7 +228,7 @@ function cards(items, showStore = false) {
     const edit = el('button', { type: 'button', className: 'icon edit', 'aria-label': `Upravit ${i.name}` }, icon(ICON.edit));
     edit.onclick = () => openItem(i);
     return el('li', { className: i.done ? 'done' : '' }, check, edit);
-  }));
+  });
 }
 
 function chip(text, pressed, onclick) {
@@ -285,6 +310,7 @@ function openItem(item) {
   else if (formStore && !allStores().includes(formStore)) formStore = '';
   setStatus('item-status', '');
   updatePriceLabel();
+  updateCategory(true);
   renderFormStores();
   $('item-dialog').showModal();
   if (!item) $('f-name').focus();
@@ -293,6 +319,31 @@ function openItem(item) {
 function renderFormStores() {
   $('f-stores').replaceChildren(...[...allStores(), ''].map((s) =>
     chip(s || ANYWHERE, formStore === s, () => { formStore = s; renderFormStores(); })));
+}
+
+// Nabídka skupin. První volba je automatika a rovnou ukazuje, co by vybrala.
+// Než se v Supabase spustí nový schema.sql, nejde opravu uložit, a pole je proto skryté.
+function updateCategory(reset = false) {
+  const select = $('f-category');
+  const name = $('f-name').value.trim();
+  const learned = state.categories?.[normalize(name)] || '';
+  $('category-field').hidden = !state.categories;
+  if (reset) categoryTouched = false;
+  const value = categoryTouched ? select.value : learned;
+  const auto = CATEGORIES.find(([id]) => id === categorize(name))[1];
+  select.replaceChildren(new Option(name ? `Automaticky: ${auto}` : 'Automaticky podle názvu', ''),
+    ...CATEGORIES.map(([id, title]) => new Option(title, id)));
+  select.value = value;
+}
+
+async function saveCategory(name, category) {
+  const key = normalize(name);
+  const before = state.categories;
+  if (!before || !key || (before[key] || '') === category) return;
+  const { [key]: _, ...rest } = before;
+  await mutate('set_category', { p_name: key, p_category: category },
+    () => { state.categories = category ? { ...rest, [key]: category } : rest; },
+    () => { state.categories = before; });
 }
 
 function updatePriceLabel() { $('f-price-label').textContent = PRICE_LABEL[$('f-unit').value]; }
@@ -324,6 +375,7 @@ async function submitItem(event) {
   };
   const before = state.items.find((i) => i.id === item.id);
   const wasEditing = Boolean(editingId);
+  const category = categoryTouched ? $('f-category').value : null;
   $('f-save').disabled = true;
   setStatus('item-status', 'Ukládám…');
   const ok = await mutate('save_item', {
@@ -332,6 +384,7 @@ async function submitItem(event) {
   },
   () => { if (before) patch(item.id, item); else state.items = [...state.items, { ...item, done: false, done_at: null }]; },
   () => { if (before) patch(item.id, before); else state.items = state.items.filter((i) => i.id !== item.id); });
+  if (ok && category !== null) await saveCategory(item.name, category);
   $('f-save').disabled = false;
 
   if (!ok) return setStatus('item-status', 'Neuloženo. Zkontroluj připojení a zkus to znovu.', true);
@@ -343,6 +396,7 @@ async function submitItem(event) {
   $('f-price').value = '';
   $('f-note').value = '';
   updatePriceLabel();
+  updateCategory(true);
   setStatus('item-status', `Přidáno: ${item.name}`);
   $('f-name').focus();
 }
@@ -446,6 +500,8 @@ $('item-form').onsubmit = submitItem;
 $('store-form').onsubmit = addStore;
 $('f-delete').onclick = deleteItem;
 $('f-unit').onchange = updatePriceLabel;
+$('f-name').oninput = () => updateCategory();
+$('f-category').onchange = () => { categoryTouched = true; };
 $('add').onclick = () => openItem(null);
 $('open-settings').onclick = () => {
   setStatus('settings-status', '');

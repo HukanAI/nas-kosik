@@ -36,6 +36,8 @@ U bezplatného účtu GitHub musí být repozitář veřejný. Nákupní seznam 
 - Změny z druhého telefonu se u otevřené aplikace objeví zhruba do 4 sekund.
 - Aplikace potřebuje internet. Bez něj na to upozorní a změnu neuloží.
 - Cena je za 1 ks, balení, kg nebo litr. U gramů se zadává cena za 1 kg.
+- Zboží se třídí do skupin podle názvu, pravidla jsou v [categories.js](categories.js).
+  Špatnou skupinu opravíš v úpravě položky a aplikace si ji zapamatuje pro oba telefony.
 - Kdo zná tajný kód, může seznam číst i měnit.
 - Bezplatný projekt Supabase se po delší nečinnosti (asi týden) může pozastavit.
   Data zůstanou, projekt se obnoví tlačítkem v administraci Supabase.
