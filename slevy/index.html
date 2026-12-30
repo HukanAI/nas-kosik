@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Slevy – Náš košík</title>
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f3f5f8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#11151a" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-title" content="Náš košík">
+<link rel="manifest" href="../manifest.webmanifest">
+<link rel="icon" href="../icons/icon-192.png">
+<link rel="apple-touch-icon" href="../icons/icon-180.png">
+<link rel="stylesheet" href="style.css?v=4">
+</head>
+<body>
+
+<header>
+  <nav class="apps" aria-label="Přepnout aplikaci">
+    <a href="../">Košík</a>
+    <a href="./" aria-current="page">Slevy</a>
+  </nav>
+  <div class="bar">
+    <button id="back" class="icon" type="button" aria-label="Zpět na hlídané zboží" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+    </button>
+    <h1 id="title">Hlídač slev</h1>
+    <button id="open-settings" class="icon" type="button" aria-label="Nastavení">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+  </div>
+  <div id="filters" class="chips" role="group" aria-label="Filtr obchodů"></div>
+  <p id="notice" class="notice" role="status" hidden></p>
+</header>
+
+<main id="list" class="list"></main>
+
+<footer>
+  <form id="search-form" class="inline" role="search">
+    <input id="search" type="search" maxlength="60" autocomplete="off" enterkeyhint="search" aria-label="Jaké zboží hledáš" placeholder="Co hledáš? Třeba máslo">
+    <button class="primary" type="submit">Hledat</button>
+  </form>
+</footer>
+
+<dialog id="watch-dialog" aria-labelledby="watch-title">
+  <form id="watch-form" novalidate>
+    <div class="bar">
+      <h2 id="watch-title">Hlídat zboží</h2>
+      <button class="icon" type="button" data-close aria-label="Zavřít">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <label for="f-term">Zboží</label>
+    <input id="f-term" maxlength="60" autocomplete="off">
+    <label for="f-exclude">Vynechat slova</label>
+    <input id="f-exclude" maxlength="200" autocomplete="off" autocapitalize="none" placeholder="např. arašídové, bez laktózy">
+    <label class="switch"><input id="f-loose" type="checkbox"> <span>Hlídat i podobné zboží<small>Jinak musí být hledaná slova v názvu.</small></span></label>
+    <p id="watch-status" class="status" role="status"></p>
+    <div class="actions">
+      <button id="f-delete" class="danger" type="button">Smazat</button>
+      <button id="f-save" class="primary" type="submit">Hlídat</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="settings-dialog" aria-labelledby="settings-title">
+  <div class="bar">
+    <h2 id="settings-title">Nastavení</h2>
+    <button class="icon" type="button" data-close aria-label="Zavřít">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <h3>Upozornění</h3>
+  <p id="push-info" class="muted"></p>
+  <div class="actions">
+    <button id="push-toggle" type="button"></button>
+    <button id="push-test" type="button">Poslat zkušební</button>
+  </div>
+  <p id="settings-status" class="status" role="status"></p>
+  <h3>Obchody</h3>
+  <p class="muted">Vypnuté obchody se neukazují a neupozorňují. Další přibudou podle nalezených akcí.</p>
+  <ul id="shops" class="stores"></ul>
+  <h3>Tento telefon</h3>
+  <p class="muted">Seznam patří jen tomuto telefonu, nikdo jiný ho nevidí. Akce platí pro Karvinou a okolí, zdrojem je Kupi.cz.</p>
+  <button id="forget" class="danger" type="button">Smazat můj seznam</button>
+</dialog>
+
+<div id="toast" class="toast" role="status" hidden></div>
+
+<script src="../config.js?v=4"></script>
+<script src="app.js?v=4"></script>
+</body>
+</html>

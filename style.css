@@ -103,3 +103,7 @@ code { display: inline-block; margin: 8px 0 14px; font-size: 1.1rem; user-select
 header .bar h1 { flex: 1; }
 .awake { color: var(--muted); }
 .awake[aria-pressed="true"] { color: var(--accent); background: var(--soft); }
+.apps { display: flex; gap: 4px; padding: 4px; margin-bottom: 6px; border-radius: 14px; background: var(--soft); }
+.apps a { flex: 1; min-height: 40px; display: grid; place-items: center; border-radius: 10px; color: var(--text); text-decoration: none; font-weight: 600; }
+.apps a[aria-current] { background: var(--card); color: var(--accent); box-shadow: 0 1px 3px rgb(0 0 0 / .2); }
+.login .apps { margin-bottom: 32px; }

@@ -623,6 +623,11 @@ async function login(event) {
 
 // ---------- start ----------
 
+// Přepínání mezi košíkem a slevami nehromadí historii, takže zpět vede rovnou z aplikace.
+for (const a of document.querySelectorAll('.apps a')) {
+  a.onclick = (event) => { event.preventDefault(); if (!a.hasAttribute('aria-current')) location.replace(a.href); };
+}
+
 $('login-form').onsubmit = login;
 $('item-form').onsubmit = submitItem;
 $('store-form').onsubmit = addStore;

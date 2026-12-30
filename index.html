@@ -13,11 +13,15 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 
 <main id="login" class="login" hidden>
+  <nav class="apps" aria-label="Přepnout aplikaci">
+    <a href="./" aria-current="page">Košík</a>
+    <a href="slevy/">Slevy</a>
+  </nav>
   <img src="icons/icon-192.png" alt="" width="88" height="88">
   <h1>Náš košík</h1>
   <p id="login-text">Zadej společný tajný kód. Telefon si ho zapamatuje.</p>
@@ -31,6 +35,10 @@
 
 <div id="app" hidden>
   <header>
+    <nav class="apps" aria-label="Přepnout aplikaci">
+      <a href="./" aria-current="page">Košík</a>
+      <a href="slevy/">Slevy</a>
+    </nav>
     <div class="bar">
       <h1>Náš košík</h1>
       <button id="awake" class="icon awake" type="button" aria-label="Nezhasínat displej" aria-pressed="false">
@@ -118,8 +126,8 @@
 
 <div id="toast" class="toast" role="status" hidden></div>
 
-<script src="config.js?v=3"></script>
-<script src="categories.js?v=3"></script>
-<script src="app.js?v=3"></script>
+<script src="config.js?v=4"></script>
+<script src="categories.js?v=4"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>
