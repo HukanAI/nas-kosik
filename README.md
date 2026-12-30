@@ -34,7 +34,12 @@ U bezplatného účtu GitHub musí být repozitář veřejný. Nákupní seznam 
 ## Dobré vědět
 
 - Změny z druhého telefonu se u otevřené aplikace objeví zhruba do 4 sekund.
-- Aplikace potřebuje internet. Bez něj na to upozorní a změnu neuloží.
+- Bez signálu se aplikace otevře s posledním načteným seznamem. Změny si telefon uloží
+  a odešle je, až bude aplikace otevřená a připojená. Poprvé je potřeba ji otevřít s internetem.
+- Ikona slunce nahoře zapne nezhasínající displej. Po 15 minutách bez dotyku se displej uvolní.
+- Po odškrtnutí nebo smazání jde akci 8 sekund vrátit tlačítkem „Vrátit zpět“.
+- Při úpravě souborů aplikace zvyš `VERSION` v [sw.js](sw.js) a číslo `?v=` v [index.html](index.html),
+  jinak telefony zůstanou u staré verze.
 - Cena je za 1 ks, balení, kg nebo litr. U gramů se zadává cena za 1 kg.
 - Zboží se třídí do skupin podle názvu, pravidla jsou v [categories.js](categories.js).
   Špatnou skupinu opravíš v úpravě položky a aplikace si ji zapamatuje pro oba telefony.

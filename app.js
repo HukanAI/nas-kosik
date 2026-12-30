@@ -5,6 +5,11 @@ const { CATEGORIES, categorize, normalize } = window.KosikCategories;
 const POLL_MS = 4000;
 const CODE_KEY = 'kosik-kod';
 const FILTER_KEY = 'kosik-filtr';
+const DATA_KEY = 'kosik-data';
+const QUEUE_KEY = 'kosik-fronta';
+const AWAKE_KEY = 'kosik-displej';
+const AWAKE_IDLE_MS = 15 * 60 * 1000;
+const UNDO_MS = 8000;
 const ANYWHERE = 'Kdekoliv';
 const UNIT_LABEL = { ks: 'ks', bal: 'bal.', kg: 'kg', g: 'g', l: 'l' };
 const PRICE_LABEL = { ks: 'Kč za 1 ks', bal: 'Kč za 1 bal.', kg: 'Kč za 1 kg', g: 'Kč za 1 kg', l: 'Kč za 1 l' };
@@ -17,14 +22,71 @@ const ICON = {
 const $ = (id) => document.getElementById(id);
 let code = localStorage.getItem(CODE_KEY) || '';
 let filter = localStorage.getItem(FILTER_KEY); // null = vše, '' = kdekoliv
-let state = { stores: [], items: [] };
-let loaded = false;
-let pending = 0;   // rozpracované zápisy
-let version = 0;   // zvýší se každým zápisem, aby starší načtení nepřepsalo novější stav
+// base = poslední známý stav databáze, queue = změny, které v ní ještě nejsou.
+// Na obrazovce je state = base + queue. Obojí je uložené v telefonu, takže přežije
+// ztrátu signálu i zavření aplikace.
+let base = readJson(DATA_KEY);
+let queue = readJson(QUEUE_KEY) || [];
+let syncing = false;
+let syncAgain = false;
+let offline = false;
 let editingId = null;
 let formStore = '';
 let categoryTouched = false; // skupinu ve formuláři vybral člověk
 let toastTimer;
+
+function readJson(key) {
+  try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+}
+
+// ---------- změny ----------
+
+// Co která změna udělá se seznamem. Odpovídá funkcím v supabase/schema.sql.
+const CHANGES = {
+  save_item(s, a) {
+    const data = {
+      id: a.p_id, name: a.p_name, qty: a.p_qty, unit: a.p_unit, price: a.p_price, store: a.p_store, note: a.p_note,
+    };
+    const exists = s.items.some((i) => i.id === a.p_id);
+    return {
+      ...s,
+      items: exists ? s.items.map((i) => (i.id === a.p_id ? { ...i, ...data } : i))
+        : [...s.items, { ...data, done: false, done_at: null }],
+    };
+  },
+  set_done: (s, a, at) => ({
+    ...s, items: s.items.map((i) => (i.id === a.p_id ? { ...i, done: a.p_done, done_at: a.p_done ? at : null } : i)),
+  }),
+  delete_item: (s, a) => ({ ...s, items: s.items.filter((i) => i.id !== a.p_id) }),
+  clear_done: (s, a) => ({ ...s, items: s.items.filter((i) => !(i.done && a.p_ids.includes(i.id))) }),
+  add_store: (s, a) => (s.stores.some((x) => x.toLowerCase() === a.p_store.toLowerCase()) ? s
+    : { ...s, stores: [...s.stores, a.p_store] }),
+  remove_store: (s, a) => ({ ...s, stores: s.stores.filter((x) => x !== a.p_store) }),
+  set_category(s, a) {
+    const { [a.p_name]: _, ...rest } = s.categories || {};
+    return { ...s, categories: a.p_category ? { ...rest, [a.p_name]: a.p_category } : rest };
+  },
+};
+
+function applyChange(s, change) { return CHANGES[change.name](s, change.args, change.at); }
+
+function derive() { return queue.reduce(applyChange, base || { stores: [], items: [] }); }
+
+let state = derive(); // až tady, protože potřebuje CHANGES
+
+function store(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* plné úložiště: jede se dál z paměti */ }
+}
+
+// Změny se ukážou hned a odešlou se na pozadí, případně až bude signál.
+function commit(...changes) {
+  const at = new Date().toISOString();
+  queue.push(...changes.map(([name, args]) => ({ name, args, at })));
+  store(QUEUE_KEY, queue);
+  state = derive();
+  render();
+  sync();
+}
 
 // ---------- komunikace ----------
 
@@ -42,60 +104,88 @@ async function rpc(name, args = {}, withCode = code) {
   } catch {
     throw new Error('offline');
   }
-  const text = await res.text();
   let body = null;
-  try { body = text ? JSON.parse(text) : null; } catch { /* chybová stránka mimo JSON */ }
-  if (!res.ok) throw new Error(body?.message === 'bad_code' ? 'bad_code' : `server ${res.status}`);
+  try {
+    const text = await res.text();
+    body = text ? JSON.parse(text) : null;
+  } catch {
+    throw new Error('offline'); // přerušené spojení nebo přihlašovací stránka cizí wifi
+  }
+  if (!res.ok) {
+    const err = new Error(body?.message === 'bad_code' ? 'bad_code' : `server ${res.status}`);
+    // Databáze změnu odmítla kvůli obsahu, opakování by nepomohlo. Jiné chyby jsou dočasné.
+    err.rejected = err.message !== 'bad_code' && /^(22|23|P0)/.test(body?.code || '');
+    throw err;
+  }
   return body;
 }
 
-function setOffline(on) { $('offline').hidden = !on; }
-
-function errorText(err) {
-  return err.message === 'offline' ? 'Není připojení, změna se neuložila.' : 'Změnu se nepodařilo uložit. Zkus to znovu.';
+function setOffline(on) {
+  offline = on;
+  renderOffline();
 }
 
-async function refresh() {
-  if (!code || pending) return;
-  const startedAt = version;
+function renderOffline() {
+  $('offline').hidden = !offline;
+  if (!offline) return;
+  const time = base?.at ? new Date(base.at).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+  $('offline').textContent = [
+    'Bez připojení.',
+    queue.length ? `Neodeslané změny: ${queue.length}, odešlou se samy.` : 'Odškrtávat můžeš dál, změny se odešlou později.',
+    time && `Seznam z ${time}.`,
+  ].filter(Boolean).join(' ');
+}
+
+function setBase(next) {
+  base = next;
+  store(DATA_KEY, base);
+}
+
+// Odešle čekající změny v pořadí, jak vznikly, a pak načte aktuální seznam.
+// Změna zmizí z fronty až po potvrzení, její opakované odeslání ničemu nevadí.
+async function sync() {
+  if (!code) return;
+  if (syncing) { syncAgain = true; return; }
+  syncing = true;
   const startedCode = code;
   try {
-    const next = await rpc('get');
-    if (startedAt !== version || startedCode !== code) return;
-    setOffline(false);
-    if (!loaded || JSON.stringify(next) !== JSON.stringify(state)) {
-      state = next;
-      loaded = true;
-      render();
-    }
+    do {
+      syncAgain = false;
+      while (queue.length) {
+        const change = queue[0];
+        let rejected = false;
+        try {
+          await rpc(change.name, change.args);
+        } catch (err) {
+          if (!err.rejected) throw err;
+          rejected = true;
+        }
+        if (startedCode !== code) return;
+        if (rejected) toast('Jednu změnu databáze odmítla, neuložila se.');
+        else if (base) setBase(applyChange(base, change));
+        queue.shift();
+        store(QUEUE_KEY, queue);
+        renderOffline();
+      }
+      const next = await rpc('get');
+      if (startedCode !== code) return;
+      if (!Array.isArray(next?.items)) throw new Error('offline');
+      const first = !base;
+      setBase({ ...next, at: Date.now() });
+      setOffline(false);
+      const nextState = derive();
+      const changed = first || JSON.stringify({ ...nextState, at: 0 }) !== JSON.stringify({ ...state, at: 0 });
+      state = nextState;
+      if (changed) render();
+    } while (syncAgain && queue.length);
   } catch (err) {
     if (startedCode !== code) return;
+    // Neodeslané změny zůstanou v telefonu a po zadání nového kódu se odešlou.
     if (err.message === 'bad_code') return logout('Kód už neplatí. Zadej ho prosím znovu.');
     setOffline(true);
-    if (!loaded) render();
-  }
-}
-
-// Změnu ukáže hned; když se neuloží, vrátí ji zpět.
-async function mutate(name, args, apply, undo) {
-  version++;
-  pending++;
-  apply();
-  render();
-  try {
-    await rpc(name, args);
-    setOffline(false);
-    return true;
-  } catch (err) {
-    undo();
-    render();
-    if (err.message === 'offline') setOffline(true);
-    toast(errorText(err));
-    return false;
+    if (!base) render();
   } finally {
-    version++;
-    pending--;
-    refresh();
+    syncing = false;
   }
 }
 
@@ -121,11 +211,23 @@ function icon(path) {
   return svg;
 }
 
-function toast(text) {
-  $('toast').textContent = text;
+function hideToast() {
+  clearTimeout(toastTimer);
+  $('toast').hidden = true;
+}
+
+// undo = změny, které akci vrátí; když jsou zadané, hláška nabídne "Vrátit zpět".
+function toast(text, undo) {
+  const parts = [el('span', { textContent: text })];
+  if (undo) {
+    const b = el('button', { type: 'button', textContent: 'Vrátit zpět' });
+    b.onclick = () => { hideToast(); commit(...undo); };
+    parts.push(b);
+  }
+  $('toast').replaceChildren(...parts);
   $('toast').hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 4000);
+  toastTimer = setTimeout(hideToast, undo ? UNDO_MS : 4000);
 }
 
 const money = (n) => `${n.toLocaleString('cs-CZ', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })} Kč`;
@@ -156,7 +258,7 @@ function categoryOf(name) {
 
 function render() {
   const stores = allStores();
-  if (loaded && filter && !stores.includes(filter)) filter = null;
+  if (base && filter && !stores.includes(filter)) filter = null;
   renderFilters(stores);
 
   const visible = state.items.filter((i) => filter === null || i.store === filter);
@@ -165,7 +267,7 @@ function render() {
   const list = $('list');
   list.replaceChildren();
 
-  if (!loaded) {
+  if (!base) {
     list.append(el('p', { className: 'empty', textContent: $('offline').hidden ? 'Načítám…' : 'Seznam se nepodařilo načíst. Zkouším to znovu.' }));
   } else if (!visible.length) {
     list.append(el('p', { className: 'empty', textContent: filter === null ? 'Seznam je prázdný. Přidej první položku.' : `Pro ${filter || 'nákup kdekoliv'} tu nic není.` }));
@@ -184,6 +286,7 @@ function render() {
   }
 
   renderTotal(open);
+  renderOffline();
   if ($('settings-dialog').open) renderStores();
 }
 
@@ -268,29 +371,26 @@ function renderTotal(open) {
 function toggle(id) {
   const item = state.items.find((i) => i.id === id);
   if (!item) return;
-  const before = { done: item.done, done_at: item.done_at };
-  const done = !item.done;
-  mutate('set_done', { p_id: id, p_done: done },
-    () => patch(id, { done, done_at: done ? new Date().toISOString() : null }),
-    () => patch(id, before));
+  const change = (done) => ['set_done', { p_id: id, p_done: done }];
+  commit(change(!item.done));
+  toast(item.done ? `Zpět v seznamu: ${item.name}` : `Koupeno: ${item.name}`, [change(item.done)]);
 }
 
-function patch(id, changes) {
-  state.items = state.items.map((i) => (i.id === id ? { ...i, ...changes } : i));
-}
+const saveArgs = (i) => ({
+  p_id: i.id, p_name: i.name, p_qty: i.qty, p_unit: i.unit, p_price: i.price, p_store: i.store, p_note: i.note,
+});
 
-function removeItems(ids) {
-  const removed = state.items.filter((i) => ids.includes(i.id));
-  return {
-    apply: () => { state.items = state.items.filter((i) => !ids.includes(i.id)); },
-    undo: () => { state.items = [...state.items, ...removed]; },
-  };
-}
+// Změny, které smazané položky vrátí i s odškrtnutím.
+const restore = (items) => items.flatMap((i) => [
+  ['save_item', saveArgs(i)],
+  ...(i.done ? [['set_done', { p_id: i.id, p_done: true }]] : []),
+]);
 
 function clearDone(ids) {
   if (!confirm(`Smazat koupené položky (${ids.length})?`)) return;
-  const { apply, undo } = removeItems(ids);
-  mutate('clear_done', { p_ids: ids }, apply, undo);
+  const items = state.items.filter((i) => i.done && ids.includes(i.id));
+  commit(['clear_done', { p_ids: ids }]);
+  toast(`Smazáno položek: ${items.length}`, restore(items));
 }
 
 // ---------- formulář položky ----------
@@ -336,14 +436,10 @@ function updateCategory(reset = false) {
   select.value = value;
 }
 
-async function saveCategory(name, category) {
+function categoryChange(name, category) {
   const key = normalize(name);
-  const before = state.categories;
-  if (!before || !key || (before[key] || '') === category) return;
-  const { [key]: _, ...rest } = before;
-  await mutate('set_category', { p_name: key, p_category: category },
-    () => { state.categories = category ? { ...rest, [key]: category } : rest; },
-    () => { state.categories = before; });
+  if (category === null || !state.categories || !key || (state.categories[key] || '') === category) return [];
+  return [['set_category', { p_name: key, p_category: category }]];
 }
 
 function updatePriceLabel() { $('f-price-label').textContent = PRICE_LABEL[$('f-unit').value]; }
@@ -358,7 +454,7 @@ function invalid(field, text) {
   $(field).focus();
 }
 
-async function submitItem(event) {
+function submitItem(event) {
   event.preventDefault();
   const name = $('f-name').value.trim();
   const qty = parseNumber($('f-qty').value);
@@ -373,21 +469,9 @@ async function submitItem(event) {
     qty: Math.round(qty * 1000) / 1000, unit: $('f-unit').value,
     price: price === null ? null : round2(price), store: formStore, note: $('f-note').value.trim(),
   };
-  const before = state.items.find((i) => i.id === item.id);
   const wasEditing = Boolean(editingId);
   const category = categoryTouched ? $('f-category').value : null;
-  $('f-save').disabled = true;
-  setStatus('item-status', 'Ukládám…');
-  const ok = await mutate('save_item', {
-    p_id: item.id, p_name: item.name, p_qty: item.qty, p_unit: item.unit,
-    p_price: item.price, p_store: item.store, p_note: item.note,
-  },
-  () => { if (before) patch(item.id, item); else state.items = [...state.items, { ...item, done: false, done_at: null }]; },
-  () => { if (before) patch(item.id, before); else state.items = state.items.filter((i) => i.id !== item.id); });
-  if (ok && category !== null) await saveCategory(item.name, category);
-  $('f-save').disabled = false;
-
-  if (!ok) return setStatus('item-status', 'Neuloženo. Zkontroluj připojení a zkus to znovu.', true);
+  commit(['save_item', saveArgs(item)], ...categoryChange(item.name, category));
   if (wasEditing) return $('item-dialog').close();
   // Po přidání zůstane formulář otevřený, ať jde rychle psát další položky.
   $('f-name').value = '';
@@ -397,17 +481,16 @@ async function submitItem(event) {
   $('f-note').value = '';
   updatePriceLabel();
   updateCategory(true);
-  setStatus('item-status', `Přidáno: ${item.name}`);
+  setStatus('item-status', `Přidáno: ${item.name}${offline ? ' (odešle se po připojení)' : ''}`);
   $('f-name').focus();
 }
 
 function deleteItem() {
   const item = state.items.find((i) => i.id === editingId);
-  if (item && !confirm(`Smazat „${item.name}“?`)) return;
   $('item-dialog').close();
   if (!item) return;
-  const { apply, undo } = removeItems([item.id]);
-  mutate('delete_item', { p_id: item.id }, apply, undo);
+  commit(['delete_item', { p_id: item.id }]);
+  toast(`Smazáno: ${item.name}`, restore([item]));
 }
 
 // ---------- nastavení ----------
@@ -426,25 +509,66 @@ function removeStore(store) {
   }
   if (!confirm(`Odebrat obchod ${store}?`)) return;
   setStatus('settings-status', '');
-  const before = state.stores;
-  mutate('remove_store', { p_store: store },
-    () => { state.stores = before.filter((s) => s !== store); },
-    () => { state.stores = before; });
+  commit(['remove_store', { p_store: store }]);
 }
 
-async function addStore(event) {
+function addStore(event) {
   event.preventDefault();
   const name = $('store-name').value.trim();
   if (!name) return;
   if (state.stores.some((s) => s.toLowerCase() === name.toLowerCase())) {
     return setStatus('settings-status', `${name} už v seznamu je.`, true);
   }
-  const before = state.stores;
-  const ok = await mutate('add_store', { p_store: name },
-    () => { state.stores = [...before, name]; },
-    () => { state.stores = before; });
-  if (ok) $('store-name').value = '';
-  setStatus('settings-status', ok ? `Přidáno: ${name}` : 'Obchod se neuložil.', !ok);
+  commit(['add_store', { p_store: name }]);
+  $('store-name').value = '';
+  setStatus('settings-status', `Přidáno: ${name}`);
+}
+
+// ---------- nezhasínající displej ----------
+
+let awake = localStorage.getItem(AWAKE_KEY) === '1';
+let awakeLock = null;
+let awakePending = false;
+let awakeTimer;
+
+function renderAwake() {
+  $('awake').setAttribute('aria-pressed', String(awake));
+}
+
+// Telefon zámek sám ruší při přepnutí jinam, proto se po návratu žádá znovu.
+// Po 15 minutách bez dotyku se displej uvolní, aby zapomenutý telefon nevybil baterii.
+async function holdAwake() {
+  clearTimeout(awakeTimer);
+  if (!awake || !code || document.hidden || !navigator.wakeLock) return;
+  awakeTimer = setTimeout(releaseAwake, AWAKE_IDLE_MS);
+  if (awakePending || (awakeLock && !awakeLock.released)) return;
+  awakePending = true;
+  try {
+    awakeLock = await navigator.wakeLock.request('screen');
+    if (!awake) releaseAwake();
+  } catch {
+    awakeLock = null; // např. úsporný režim; zkusí se znovu při dalším dotyku
+  } finally {
+    awakePending = false;
+  }
+}
+
+function releaseAwake() {
+  clearTimeout(awakeTimer);
+  awakeLock?.release().catch(() => {});
+  awakeLock = null;
+}
+
+async function toggleAwake() {
+  awake = !awake;
+  localStorage.setItem(AWAKE_KEY, awake ? '1' : '0');
+  renderAwake();
+  if (!awake) {
+    releaseAwake();
+    return toast('Displej bude zhasínat jako obvykle.');
+  }
+  await holdAwake();
+  toast(awakeLock ? 'Displej nebude během nákupu zhasínat.' : 'Telefon to teď nepovolil, možná kvůli úspornému režimu.');
 }
 
 // ---------- přihlášení ----------
@@ -455,15 +579,19 @@ function showApp() {
   $('login').hidden = true;
   $('app').hidden = false;
   render();
-  refresh();
+  sync();
+  holdAwake();
 }
 
 function logout(message = '') {
   localStorage.removeItem(CODE_KEY);
   code = '';
-  loaded = false;
-  version++;
-  state = { stores: [], items: [] };
+  localStorage.removeItem(DATA_KEY);
+  base = null;
+  state = derive();
+  offline = false;
+  hideToast();
+  releaseAwake();
   for (const d of document.querySelectorAll('dialog[open]')) d.close();
   $('app').hidden = true;
   $('login').hidden = false;
@@ -480,8 +608,8 @@ async function login(event) {
     const data = await rpc('get', {}, entered);
     code = entered;
     localStorage.setItem(CODE_KEY, code);
-    state = data;
-    loaded = true;
+    setBase({ ...data, at: Date.now() });
+    state = derive();
     $('code').value = '';
     showApp();
   } catch (err) {
@@ -509,7 +637,16 @@ $('open-settings').onclick = () => {
   renderStores();
   $('settings-dialog').showModal();
 };
-$('logout').onclick = () => { if (confirm('Odhlásit? Pro návrat budeš potřebovat tajný kód.')) logout(); };
+$('logout').onclick = () => {
+  const unsent = queue.length ? ` Neodeslané změny (${queue.length}) se ztratí.` : '';
+  if (!confirm(`Odhlásit? Pro návrat budeš potřebovat tajný kód.${unsent}`)) return;
+  queue = [];
+  localStorage.removeItem(QUEUE_KEY);
+  logout();
+};
+$('awake').hidden = !navigator.wakeLock;
+$('awake').onclick = toggleAwake;
+renderAwake();
 for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => b.closest('dialog').close();
 
 if (!CONFIG.url || !CONFIG.key) {
@@ -518,8 +655,22 @@ if (!CONFIG.url || !CONFIG.key) {
   $('login-text').textContent = 'Aplikace ještě není propojená s databází. Doplň údaje do config.js.';
 } else {
   if (code) showApp(); else $('login').hidden = false;
-  setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
-  window.addEventListener('online', refresh);
+  setInterval(() => { if (!document.hidden) sync(); }, POLL_MS);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    sync();
+    holdAwake();
+  });
+  document.addEventListener('pointerdown', holdAwake);
+  window.addEventListener('online', sync);
   window.addEventListener('offline', () => setOffline(true));
+}
+
+if ('serviceWorker' in navigator) {
+  const updating = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  // Nová verze aplikace se použije hned, pokud zrovna nikdo nic nevyplňuje.
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (updating && code && !document.querySelector('dialog[open]')) location.reload();
+  });
 }
